@@ -1,0 +1,1306 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>العائلة ماركت - إدارة وتسوق (Single-File App)</title>
+    <!-- 🧩 البنية التقنية (CDN) -->
+    
+    <!-- 1. Tailwind CSS via CDN (Play CDN) with Forms & Typography for better UI -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style type="text/tailwindcss">
+        @layer base {
+            /* دعم RTL وخط عربي */
+            body {
+                font-family: 'Tahoma', 'Arial', sans-serif;
+                background-color: #f7f9fb; /* خلفية فاتحة */
+                direction: rtl;
+                text-align: right;
+            }
+            /* Global Glassmorphism Style */
+            .glass-panel {
+                background: rgba(255, 255, 255, 0.2);
+                border-radius: 16px;
+                box-shadow: 0 4px 30px rgba(0, 0, 0, 0.1);
+                backdrop-filter: blur(5px);
+                -webkit-backdrop-filter: blur(5px);
+                border: 1px solid rgba(255, 255, 255, 0.3);
+            }
+            .glass-btn {
+                background: rgba(255, 255, 255, 0.5);
+                transition: all 0.2s;
+            }
+            .glass-btn:hover {
+                background: rgba(255, 255, 255, 0.7);
+                box-shadow: 0 0 10px rgba(0, 0, 0, 0.1);
+            }
+            .rtl-text-start { text-align: right !important; }
+            .rtl-text-end { text-align: left !important; }
+            /* Print CSS for A4 printing */
+            @media print {
+                body {
+                    background: none !important;
+                    margin: 0;
+                    padding: 0;
+                    font-size: 10pt;
+                }
+                .navbar, .status-bar, .no-print {
+                    display: none !important;
+                }
+                main {
+                    max-width: none !important;
+                    margin: 0 !important;
+                    padding: 0 !important;
+                }
+                .glass-panel {
+                    box-shadow: none !important;
+                    backdrop-filter: none !important;
+                    border: none !important;
+                    background: white !important;
+                }
+                .print-page {
+                    page-break-after: always;
+                    width: 210mm; /* A4 width */
+                    min-height: 297mm; /* A4 height */
+                    margin: 0 auto;
+                    padding: 20mm;
+                }
+                h1, h2, h3 { color: black !important; }
+                table { width: 100%; border-collapse: collapse; }
+                th, td { border: 1px solid #ccc; padding: 8px; text-align: right; }
+            }
+        }
+    </style>
+
+    <!-- 2. React 18 + ReactDOM via CDN -->
+    <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+
+    <!-- FIX: Re-Add Babel for JSX interpretation in the browser -->
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+    <!-- 3. Chart.js CDN -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+
+    <!-- 4. Sheet.js CDN (for Excel Export) -->
+    <script src="https://cdn.sheetjs.com/xlsx-0.20.0/package/dist/xlsx.full.min.js"></script>
+
+    <!-- 5. IDB Library (Helper for IndexedDB) -->
+    <script src="https://cdn.jsdelivr.net/npm/idb@8/build/index.umd.js"></script>
+    
+</head>
+<body>
+
+    <div id="root">
+        <!-- يتم تحميل التطبيق هنا -->
+    </div>
+
+    <!-- 6. FIX: ISOLATE IndexedDB logic in regular JS to ensure global 'idb' is defined before Babel/React starts -->
+    <script type="text/javascript">
+        
+        // ====================================================================
+        // 🛠️ وظائف IndexedDB العامة (Global DB Functions)
+        // ====================================================================
+
+        // تعريف الثوابت بشكل عالمي (بدون const/let/var)
+        DB_NAME = 'FamilyMarketDB';
+        DB_VERSION = 1;
+        STORE_NAME_PRODUCTS = 'products';
+        STORE_NAME_SETTINGS = 'settings';
+        STORE_NAME_STATE = 'appState';
+        let dbCache = null;
+
+        // تهيئة IndexedDB - هذه الدالة يجب أن تكون متاحة عالمياً
+        window.initDB = async () => {
+            if (dbCache) return dbCache;
+            
+            // 'idb' is defined here by index.umd.js
+            const db = await idb.openDB(DB_NAME, DB_VERSION, {
+                upgrade(db) {
+                    if (!db.objectStoreNames.contains(STORE_NAME_PRODUCTS)) {
+                        db.createObjectStore(STORE_NAME_PRODUCTS, { keyPath: 'id', autoIncrement: true });
+                    }
+                    if (!db.objectStoreNames.contains(STORE_NAME_SETTINGS)) {
+                        db.createObjectStore(STORE_NAME_SETTINGS, { keyPath: 'key' });
+                    }
+                    if (!db.objectStoreNames.contains(STORE_NAME_STATE)) {
+                        db.createObjectStore(STORE_NAME_STATE, { keyPath: 'key' });
+                    }
+                },
+                blocked: () => {
+                    console.error('DB Blocked: Failed to open database. Please close old tabs.');
+                    alert('خطأ: فشل فتح قاعدة البيانات. يرجى إغلاق أي علامات تبويب قديمة.');
+                },
+                blocking: () => {
+                    console.warn('DB Blocking: Another connection is holding the database. Please refresh.');
+                    alert('تحذير: قاعدة البيانات مشغولة بواسطة علامة تبويب قديمة. يرجى تحديث الصفحة.');
+                }
+            });
+            dbCache = db;
+            return db;
+        };
+
+        // دالة للقراءة من IndexedDB
+        window.getStoreData = async (storeName) => {
+            try {
+                const db = await window.initDB();
+                return db.getAll(storeName);
+            } catch (error) {
+                console.error('Failed to get data from DB:', error);
+                return [];
+            }
+        };
+
+        // دالة للكتابة (إضافة/تحديث) في IndexedDB
+        window.putStoreData = async (storeName, data) => {
+            try {
+                const db = await window.initDB();
+                const tx = db.transaction(storeName, 'readwrite');
+                await tx.store.put(data);
+                await tx.done;
+            } catch (error) {
+                console.error('Failed to put data to DB:', error);
+                throw error;
+            }
+        };
+
+        // دالة لحذف البيانات من IndexedDB
+        window.deleteStoreData = async (storeName, id) => {
+            try {
+                const db = await window.initDB();
+                await db.delete(storeName, id);
+            } catch (error) {
+                console.error('Failed to delete data from DB:', error);
+                throw error;
+            }
+        };
+
+        // الدوال المستخدمة مباشرة في React
+        window.loadProducts = async () => window.getStoreData(STORE_NAME_PRODUCTS);
+        window.saveStateAndSettings = async (key, value) => window.putStoreData(STORE_NAME_SETTINGS, { key, value });
+        window.loadStateAndSettings = async (key, defaultValue) => {
+            try {
+                const db = await window.initDB();
+                const data = await db.get(STORE_NAME_SETTINGS, key);
+                return data ? data.value : defaultValue;
+            } catch (error) {
+                console.error('Failed to load state/settings:', error);
+                return defaultValue;
+            }
+        };
+    </script>
+
+
+    <!-- 7. React App using Babel (JSX) -->
+    <script type="text/babel">
+        
+        // يتم استدعاء الدوال المعرفة عالمياً (window.loadProducts, window.putStoreData, etc.)
+        const { useState, useEffect, useCallback, useMemo, useRef } = React;
+        const { createRoot } = ReactDOM;
+        
+        // ====================================================================
+        // 🛠️ وظائف مساعدة عامة ومؤشرات (Utilities & Components)
+        // ====================================================================
+
+        // الوصول إلى الثوابت المعرّفة عالمياً بدون إعادة تعريف
+        const STORE_NAME_PRODUCTS = window.STORE_NAME_PRODUCTS;
+        const STORE_NAME_SETTINGS = window.STORE_NAME_SETTINGS;
+
+
+        // مؤشر التحميل (Loading Indicator)
+        const Loading = () => (
+            <div className="flex justify-center items-center p-4">
+                <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-white-500 border-opacity-70"></div>
+                <span className="mr-2 text-white/80">جاري التحميل...</span>
+            </div>
+        );
+
+        // تنبيه خطأ (Error Alert)
+        const ErrorAlert = ({ message, onClose }) => (
+            <div className="p-4 mb-4 text-sm text-red-800 rounded-lg glass-panel border border-red-300 bg-red-50/70 flex justify-between items-start" role="alert">
+                <span className="font-medium">⚠️ خطأ:</span> {message}
+                {onClose && (
+                    <button onClick={onClose} className="text-red-800 hover:text-red-900 mr-4 font-bold">
+                        &times;
+                    </button>
+                )}
+            </div>
+        );
+
+        // ====================================================================
+        // 🖼️ مكونات واجهة المستخدم (UI Components)
+        // ====================================================================
+
+        // المكون الأب الرئيسي (App)
+        const App = () => {
+            const [page, setPage] = useState('shop'); // 'shop', 'admin', 'settings', 'dashboard'
+            const [products, setProducts] = useState([]);
+            const [settings, setSettings] = useState({
+                cloudName: '',
+                uploadPreset: '',
+                supabaseUrl: '',
+                supabaseKey: '',
+                openRouterKey: '',
+                lastBackup: null,
+            });
+            const [loading, setLoading] = useState(true);
+            const [error, setError] = useState(null);
+            const [unsavedChanges, setUnsavedChanges] = useState(false);
+            const isInitialLoad = useRef(true);
+
+            // 1. تحميل البيانات والإعدادات عند بدء التشغيل
+            useEffect(() => {
+                const loadData = async () => {
+                    try {
+                        // 1.1 المنتجات
+                        const loadedProducts = await window.loadProducts();
+                        setProducts(loadedProducts);
+
+                        // 1.2 الإعدادات والحالة - استخدام الدالة المعرفة عالمياً
+                        const cloudName = await window.loadStateAndSettings('cloudName', '');
+                        const uploadPreset = await window.loadStateAndSettings('uploadPreset', '');
+                        const supabaseUrl = await window.loadStateAndSettings('supabaseUrl', '');
+                        const supabaseKey = await window.loadStateAndSettings('supabaseKey', '');
+                        const openRouterKey = await window.loadStateAndSettings('openRouterKey', '');
+                        const lastBackup = await window.loadStateAndSettings('lastBackup', null);
+                        const currentPage = await window.loadStateAndSettings('currentPage', 'shop');
+
+                        setSettings({ cloudName, uploadPreset, supabaseUrl, supabaseKey, openRouterKey, lastBackup });
+                        setPage(currentPage);
+                        setError(null);
+
+                    } catch (err) {
+                        setError('فشل في تحميل البيانات من التخزين المحلي (IndexedDB).');
+                        console.error(err);
+                    } finally {
+                        setLoading(false);
+                    }
+                };
+                // يتم استدعاء loadData عند تحميل التطبيق فقط
+                if (isInitialLoad.current) {
+                    loadData();
+                    isInitialLoad.current = false;
+                }
+            }, []);
+
+            // 2. فحص بيئة التصفح (Incognito/iOS Safari)
+            useEffect(() => {
+                const checkIncognito = async () => {
+                    let isPrivate = false;
+                    
+                    if (navigator.storage && navigator.storage.persisted) {
+                        // محاولة فحص Persistence API (غير فعالة دائماً)
+                        isPrivate = !(await navigator.storage.persisted());
+                    } else if ('indexedDB' in window) {
+                        // محاولة فتح قاعدة بيانات وهمية في وضع الكتابة (أكثر فعالية)
+                        try {
+                            const db = window.indexedDB.open('test', 1);
+                            db.onupgradeneeded = () => { db.transaction('test').abort(); };
+                            db.onerror = () => { /* في Safari الخاص، قد يفشل هنا */ };
+                        } catch (e) {
+                            if (e.name === 'QuotaExceededError' || e.name === 'SecurityError') {
+                                isPrivate = true;
+                            }
+                        }
+                    }
+
+                    if (isPrivate || /iPad|iPhone|iPod/.test(navigator.userAgent) && !/Chrome|CriOS|FxiOS/.test(navigator.userAgent)) {
+                        alert('⚠️ تنبيه بخصوص التخزين المحلي:\nأنت تتصفح في بيئة غير مستقرة (مثل التصفح الخفي أو iOS Safari).\nالتخزين محلي على جهازك، ننصح بشدة بعمل نسخة JSON دورية.');
+                    }
+                };
+                checkIncognito();
+            }, []);
+
+            // 3. مؤشر قبل الإغلاق (Before Unload) وحفظ حالة الصفحة
+            useEffect(() => {
+                if (isInitialLoad.current) {
+                    // لا نريد حفظ حالة الصفحة قبل الانتهاء من التحميل الأولي
+                    return; 
+                }
+                
+                // حفظ حالة الصفحة الحالية عند التغيير
+                window.putStoreData(STORE_NAME_SETTINGS, { key: 'currentPage', value: page });
+            }, [page]);
+
+            useEffect(() => {
+                const handleBeforeUnload = (e) => {
+                    if (unsavedChanges) {
+                        e.preventDefault();
+                        e.returnValue = 'لديك بيانات غير محفوظة (قد تفقدها). هل أنت متأكد من المغادرة؟';
+                        return 'لديك بيانات غير محفوظة (قد تفقدها). هل أنت متأكد من المغادرة؟';
+                    }
+                };
+
+                window.addEventListener('beforeunload', handleBeforeUnload);
+                return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+            }, [unsavedChanges]);
+
+
+            // 4. دالة تحديث الإعدادات وحفظها
+            const updateSetting = useCallback(async (key, value) => {
+                try {
+                    await window.saveStateAndSettings(key, value);
+                    setSettings(prev => ({ ...prev, [key]: value }));
+                    setUnsavedChanges(true); // الإعدادات تعتبر تغيير يستوجب التنبيه
+                } catch (err) {
+                    setError('فشل في حفظ الإعدادات.');
+                }
+            }, []);
+
+            // 5. دالة تحديث المنتجات وحفظها (CRUD Logic)
+            const handleProductUpdate = useCallback(async (product, isNew) => {
+                setLoading(true);
+                setError(null);
+                try {
+                    // إذا كان جديداً نستخدم ID يعتمد على الوقت، وإلا نحتفظ بالقديم
+                    const newId = isNew ? Date.now() : product.id; 
+                    const productToSave = { ...product, id: newId };
+                    
+                    await window.putStoreData(STORE_NAME_PRODUCTS, productToSave);
+
+                    if (isNew) {
+                         setProducts(prev => [...prev, productToSave]);
+                    } else {
+                         setProducts(prev => prev.map(p => p.id === product.id ? productToSave : p));
+                    }
+                    
+                    setUnsavedChanges(true);
+                } catch (err) {
+                    setError('فشل في حفظ المنتج في IndexedDB.');
+                } finally {
+                    setLoading(false);
+                }
+            }, []);
+
+            const handleProductDelete = useCallback(async (id) => {
+                setLoading(true);
+                setError(null);
+                try {
+                    await window.deleteStoreData(STORE_NAME_PRODUCTS, id);
+                    setProducts(prev => prev.filter(p => p.id !== id));
+                    setUnsavedChanges(true);
+                } catch (err) {
+                    setError('فشل في حذف المنتج.');
+                } finally {
+                    setLoading(false);
+                }
+            }, []);
+            
+            // 6. دالة لتعيين حالة الحفظ 
+            const setSaved = (isSaved) => setUnsavedChanges(!isSaved);
+
+
+            // 7. دالة التصدير والاستيراد (JSON Backup)
+            const exportData = () => {
+                const dataToExport = { products, settings };
+                const blob = new Blob([JSON.stringify(dataToExport, null, 2)], { type: 'application/json' });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = `العائلة_ماركت_نسخة_احتياطية_${new Date().toISOString().slice(0, 10)}.json`;
+                document.body.appendChild(a);
+                a.click();
+                document.body.removeChild(a);
+                URL.revokeObjectURL(url);
+                updateSetting('lastBackup', new Date().toISOString());
+                setUnsavedChanges(false); // نعتبر البيانات محفوظة بعد التصدير
+                alert('تم تصدير النسخة الاحتياطية بنجاح!');
+            };
+
+            const importData = (event) => {
+                const file = event.target.files[0];
+                if (!file) return;
+
+                const reader = new FileReader();
+                reader.onload = async (e) => {
+                    try {
+                        const importedData = JSON.parse(e.target.result);
+                        if (importedData.products && Array.isArray(importedData.products)) {
+                            setLoading(true);
+                            
+                            // 1. مسح جميع المنتجات الحالية وإضافة المستوردة
+                            const db = await window.initDB();
+                            let tx = db.transaction(STORE_NAME_PRODUCTS, 'readwrite');
+                            await tx.objectStore(STORE_NAME_PRODUCTS).clear();
+                            await tx.done;
+
+                            tx = db.transaction(STORE_NAME_PRODUCTS, 'readwrite');
+                            for (const product of importedData.products) {
+                                // التأكد من وجود ID لكل منتج مستورد
+                                if (!product.id) product.id = Date.now() + Math.random();
+                                await tx.store.put(product);
+                            }
+                            await tx.done;
+                            
+                            // 2. تحديث المنتجات والإعدادات
+                            setProducts(importedData.products);
+                            if(importedData.settings) {
+                                for (const [key, value] of Object.entries(importedData.settings)) {
+                                    await window.saveStateAndSettings(key, value);
+                                }
+                                setSettings(importedData.settings);
+                            }
+                            
+                            setUnsavedChanges(false); // تم استعادة الحفظ
+                            alert('تم استيراد البيانات بنجاح!');
+                        } else {
+                            throw new Error('الملف المستورد لا يحتوي على بنية بيانات صحيحة.');
+                        }
+                    } catch (err) {
+                        setError('خطأ في استيراد الملف: ' + err.message);
+                        console.error(err);
+                    } finally {
+                        setLoading(false);
+                    }
+                };
+                reader.readAsText(file);
+            };
+
+            // 8. مؤشر شريط الحالة السفلي
+            const StatusBar = () => (
+                <div className="status-bar fixed bottom-0 left-0 right-0 p-2 text-xs text-white/80 bg-gray-900/60 backdrop-blur-sm shadow-inner z-50 rtl-text-start">
+                    آخر نسخة احتياطية: {settings.lastBackup ? new Date(settings.lastBackup).toLocaleString('ar-EG') : 'لا يوجد'} | 
+                    الحالة: {unsavedChanges ? <span className="text-yellow-400">بيانات غير محفوظة</span> : <span className="text-green-400">محفوظة محلياً</span>}
+                </div>
+            );
+
+            // 9. دالة للتعامل مع الطباعة (Print CSS)
+            const handlePrint = () => {
+                window.print();
+            };
+
+            // 10. دالة لتصدير Excel (Sheet.js)
+            const exportToExcel = () => {
+                try {
+                    const dataForExport = products.map(p => ({
+                        'الرقم': p.id,
+                        'اسم المنتج': p.name,
+                        'السعر': p.price,
+                        'الكمية': p.stock,
+                        'الوصف': p.description,
+                        'التاريخ': new Date(p.date).toLocaleDateString('ar-EG')
+                    }));
+
+                    const ws = XLSX.utils.json_to_sheet(dataForExport);
+                    const wb = XLSX.utils.book_new();
+                    XLSX.utils.book_append_sheet(wb, ws, "المنتجات");
+                    
+                    XLSX.writeFile(wb, `منتجات_العائلة_ماركت_${new Date().toISOString().slice(0, 10)}.xlsx`);
+                    alert('تم تصدير البيانات إلى Excel بنجاح!');
+                } catch (error) {
+                    setError('فشل في تصدير ملف Excel: ' + error.message);
+                }
+            };
+            
+
+            // 11. المكونات الفرعية بناءً على الصفحة
+            const renderContent = () => {
+                if (loading) return <Loading />;
+                
+                return (
+                    <div className="print-page">
+                         {page === 'dashboard' && <Dashboard products={products} />}
+                         {page === 'admin' && (
+                            <AdminPanel 
+                                products={products} 
+                                onProductUpdate={handleProductUpdate} 
+                                onProductDelete={handleProductDelete} 
+                                onExportExcel={exportToExcel}
+                                onSetSaved={setSaved}
+                                onExportJSON={exportData}
+                                onImportJSON={importData}
+                            />
+                        )}
+                        {page === 'settings' && (
+                            <SettingsPanel
+                                settings={settings}
+                                updateSetting={updateSetting}
+                                onExportJSON={exportData}
+                                onImportJSON={importData}
+                            />
+                        )}
+                        {(page === 'shop' || page === 'default') && <Shop products={products} />}
+                    </div>
+                );
+            };
+
+            // الـ Navbar (لوحة التنقل)
+            const NavBar = () => {
+                const navItemClass = (target) => 
+                    `p-2 px-4 rounded-lg cursor-pointer transition-all mx-1 whitespace-nowrap 
+                    ${page === target 
+                        ? 'bg-white/80 text-blue-900 shadow-md' 
+                        : 'text-white hover:bg-white/30'}`;
+
+                return (
+                    <header className="navbar glass-panel w-full p-4 mb-6 sticky top-0 z-40">
+                        <div className="flex justify-between items-center max-w-7xl mx-auto">
+                            <h1 className="text-2xl font-bold text-white shadow-text">العائلة ماركت</h1>
+                            <nav className="flex items-center text-sm font-medium">
+                                <div onClick={() => setPage('shop')} className={navItemClass('shop')}>🛒 التسوق</div>
+                                <div onClick={() => setPage('dashboard')} className={navItemClass('dashboard')}>📊 لوحة القيادة</div>
+                                <div onClick={() => setPage('admin')} className={navItemClass('admin')}>⚙️ إدارة المنتجات</div>
+                                <div onClick={() => setPage('settings')} className={navItemClass('settings')}>🔧 الإعدادات</div>
+                            </nav>
+                            <button 
+                                onClick={handlePrint} 
+                                className="glass-btn p-2 rounded-lg text-sm text-gray-800 hover:text-blue-700 no-print"
+                            >
+                                🖖 طباعة
+                            </button>
+                        </div>
+                    </header>
+                );
+            };
+
+            return (
+                <div className="min-h-screen bg-gradient-to-br from-blue-500 to-indigo-700 pb-12">
+                    <NavBar />
+                    <main className="max-w-7xl mx-auto p-4">
+                        {error && <ErrorAlert message={error} onClose={() => setError(null)} />}
+                        {renderContent()}
+                    </main>
+                    <StatusBar />
+                </div>
+            );
+        };
+
+        // ====================================================================
+        // 🛍️ واجهة التسوق (Shop) - الواجهة الثانية
+        // ====================================================================
+
+        const Shop = ({ products }) => {
+            const [searchTerm, setSearchTerm] = useState('');
+            const [cart, setCart] = useState([]);
+            
+            const filteredProducts = useMemo(() => {
+                return products.filter(p => 
+                    p.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
+                    p.description.toLowerCase().includes(searchTerm.toLowerCase())
+                ).filter(p => p.stock > 0); // عرض المنتجات المتوفرة فقط
+            }, [products, searchTerm]);
+
+            const addToCart = (product) => {
+                setCart(prev => {
+                    const existing = prev.find(item => item.id === product.id);
+                    if (existing) {
+                        return prev.map(item => 
+                            item.id === product.id ? { ...item, quantity: item.quantity + 1 } : item
+                        );
+                    }
+                    return [...prev, { ...product, quantity: 1 }];
+                });
+            };
+
+            const removeFromCart = (id) => {
+                 setCart(prev => prev.filter(item => item.id !== id));
+            };
+
+            const updateCartQuantity = (id, change) => {
+                setCart(prev => {
+                    const updatedCart = prev.map(item => 
+                        item.id === id ? { ...item, quantity: Math.max(0, item.quantity + change) } : item
+                    ).filter(item => item.quantity > 0);
+                    return updatedCart;
+                });
+            };
+
+            const total = cart.reduce((acc, item) => acc + (item.price * item.quantity), 0).toFixed(2);
+            
+            // مكون بطاقة المنتج
+            const ProductCard = ({ product }) => (
+                <div className="glass-panel p-4 flex flex-col justify-between h-full bg-white/50 text-gray-900 shadow-lg transition-transform hover:scale-[1.02] transform">
+                    <img 
+                        src={product.imageUrl || 'https://placehold.co/300x200/5267A3/FFFFFF?text=صورة المنتج'} 
+                        alt={product.name} 
+                        onError={(e) => { e.target.onerror = null; e.target.src="https://placehold.co/300x200/5267A3/FFFFFF?text=صورة المنتج"; }}
+                        className="w-full h-32 object-cover mb-4 rounded-lg border border-white/50"
+                    />
+                    <div>
+                        <h3 className="font-bold text-lg mb-1">{product.name}</h3>
+                        <p className="text-sm text-gray-700 mb-2 h-12 overflow-hidden">{product.description}</p>
+                        <div className="flex justify-between items-center mt-3">
+                            <span className="text-xl font-extrabold text-green-700">{product.price.toFixed(2)} ر.س</span>
+                            <span className="text-sm text-gray-600">المخزون: {product.stock}</span>
+                        </div>
+                    </div>
+                    <button 
+                        onClick={() => addToCart(product)} 
+                        disabled={product.stock <= 0}
+                        className="mt-4 glass-btn p-2 rounded-lg font-semibold text-sm 
+                                    disabled:opacity-50 disabled:cursor-not-allowed hover:bg-blue-200 bg-blue-100 text-blue-800"
+                    >
+                        {product.stock > 0 ? 'إضافة للسلة' : 'نفذت الكمية'}
+                    </button>
+                </div>
+            );
+
+            // مكون السلة
+            const CartPanel = () => (
+                <div className="glass-panel p-4 bg-white/50 text-gray-900 sticky top-24">
+                    <h2 className="text-xl font-bold mb-4 border-b pb-2 border-white/50">سلة التسوق ({cart.reduce((sum, item) => sum + item.quantity, 0)})</h2>
+                    {cart.length === 0 ? (
+                        <p className="text-gray-700">السلة فارغة حالياً.</p>
+                    ) : (
+                        <div>
+                            <ul className="space-y-3 max-h-96 overflow-y-auto pr-2">
+                                {cart.map(item => (
+                                    <li key={item.id} className="flex justify-between items-center text-sm p-2 border-b border-white/30">
+                                        <div className="flex-1">
+                                            <p className="font-semibold">{item.name}</p>
+                                            <p className="text-xs text-gray-600">{(item.price * item.quantity).toFixed(2)} ر.س ({item.price.toFixed(2)} × {item.quantity})</p>
+                                        </div>
+                                        <div className="flex items-center space-x-1 space-x-reverse">
+                                            <button onClick={() => updateCartQuantity(item.id, -1)} className="p-1 w-6 h-6 rounded-full bg-red-100 text-red-700 hover:bg-red-200">-</button>
+                                            <span className="w-6 text-center">{item.quantity}</span>
+                                            <button onClick={() => updateCartQuantity(item.id, 1)} className="p-1 w-6 h-6 rounded-full bg-green-100 text-green-700 hover:bg-green-200" disabled={item.quantity >= item.stock}>+</button>
+                                            <button onClick={() => removeFromCart(item.id)} className="p-1 text-red-500 hover:text-red-700 mr-2">🗑️</button>
+                                        </div>
+                                    </li>
+                                ))}
+                            </ul>
+                            <div className="mt-4 pt-4 border-t border-white/50">
+                                <div className="flex justify-between font-bold text-lg mb-4">
+                                    <span>المجموع الكلي:</span>
+                                    <span>{total} ر.س</span>
+                                </div>
+                                <button className="w-full glass-btn bg-green-500/80 hover:bg-green-600/90 text-white font-bold py-2 rounded-lg transition-colors">
+                                    إتمام الشراء
+                                </button>
+                            </div>
+                        </div>
+                    )}
+                </div>
+            );
+
+
+            return (
+                <div className="grid grid-cols-1 md:grid-cols-4 gap-6">
+                    {/* عمود السلة */}
+                    <div className="md:col-span-1 order-2 md:order-1">
+                        <CartPanel />
+                    </div>
+
+                    {/* عمود المنتجات */}
+                    <div className="md:col-span-3 order-1 md:order-2">
+                        <div className="mb-6 no-print">
+                             <input
+                                type="text"
+                                placeholder="ابحث عن منتج..."
+                                value={searchTerm}
+                                onChange={(e) => setSearchTerm(e.target.value)}
+                                className="w-full p-3 rounded-lg glass-panel text-gray-800 focus:outline-none focus:ring-2 focus:ring-blue-500/50 placeholder-gray-500 border-none"
+                            />
+                        </div>
+                        
+                        {filteredProducts.length === 0 ? (
+                            <div className="glass-panel p-8 text-center text-white/70">
+                                <h3 className="text-xl">لا توجد منتجات مطابقة لعملية البحث أو متوفرة في المخزون.</h3>
+                            </div>
+                        ) : (
+                            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
+                                {filteredProducts.map(product => (
+                                    <ProductCard key={product.id} product={product} />
+                                ))}
+                            </div>
+                        )}
+                    </div>
+                </div>
+            );
+        };
+
+        // ====================================================================
+        // ⚙️ واجهة مدير المتجر (Admin Panel) - الواجهة الأولى: CRUD
+        // ====================================================================
+
+        // المكون الفرعي لإضافة/تعديل منتج
+        const ProductForm = ({ product = {}, onSave, onCancel }) => {
+            const isNew = !product.id;
+            const [name, setName] = useState(product.name || '');
+            const [price, setPrice] = useState(product.price || 0);
+            const [stock, setStock] = useState(product.stock || 0);
+            const [description, setDescription] = useState(product.description || '');
+            const [imageUrl, setImageUrl] = useState(product.imageUrl || '');
+            const [error, setError] = useState(null);
+
+            const handleSubmit = (e) => {
+                e.preventDefault();
+                setError(null);
+
+                if (!name || !description || parseFloat(price) <= 0 || parseInt(stock) < 0) {
+                    setError('الرجاء إدخال اسم، وصف، سعر (أكبر من 0) وكمية صالحة.');
+                    return;
+                }
+
+                const productToSave = {
+                    ...product,
+                    name,
+                    price: parseFloat(price),
+                    stock: parseInt(stock),
+                    description,
+                    imageUrl,
+                    date: product.date || new Date().toISOString(),
+                };
+                
+                onSave(productToSave, isNew);
+                // لا يتم الإغلاق هنا، يتم الإغلاق بعد نجاح الحفظ في المكون الأب
+            };
+
+            return (
+                <div className="glass-panel p-6 bg-white/50 text-gray-900 shadow-xl border-blue-300 mb-6">
+                    <h3 className="text-xl font-bold mb-4 border-b pb-2 border-white/50">{isNew ? 'إضافة منتج جديد' : `تعديل المنتج: ${product.name}`}</h3>
+                    {error && <ErrorAlert message={error} onClose={() => setError(null)} />}
+                    <form onSubmit={handleSubmit} className="space-y-4">
+                        <div>
+                            <label className="block text-sm font-medium mb-1">اسم المنتج</label>
+                            <input type="text" value={name} onChange={(e) => setName(e.target.value)} required 
+                                className="w-full p-2 rounded glass-panel text-gray-800 border-none" />
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                            <div>
+                                <label className="block text-sm font-medium mb-1">السعر (ر.س)</label>
+                                <input type="number" step="0.01" value={price} onChange={(e) => setPrice(e.target.value)} required 
+                                    className="w-full p-2 rounded glass-panel text-gray-800 border-none" />
+                            </div>
+                            <div>
+                                <label className="block text-sm font-medium mb-1">الكمية في المخزون</label>
+                                <input type="number" value={stock} onChange={(e) => setStock(e.target.value)} required 
+                                    className="w-full p-2 rounded glass-panel text-gray-800 border-none" />
+                            </div>
+                        </div>
+                        <div>
+                            <label className="block text-sm font-medium mb-1">وصف المنتج</label>
+                            <textarea value={description} onChange={(e) => setDescription(e.target.value)} required 
+                                className="w-full p-2 rounded glass-panel text-gray-800 border-none h-24"></textarea>
+                        </div>
+                        <div>
+                            <label className="block text-sm font-medium mb-1">رابط الصورة (URL)</label>
+                            <input type="url" value={imageUrl} onChange={(e) => setImageUrl(e.target.value)}
+                                className="w-full p-2 rounded glass-panel text-gray-800 border-none" />
+                        </div>
+
+                        <div className="flex justify-end space-x-2 space-x-reverse pt-2">
+                            <button type="button" onClick={onCancel} className="glass-btn p-2 px-4 rounded-lg bg-red-100 text-red-800 hover:bg-red-200">
+                                إلغاء
+                            </button>
+                            <button type="submit" className="glass-btn p-2 px-4 rounded-lg bg-blue-500/80 text-white hover:bg-blue-600/90">
+                                {isNew ? '➕ إضافة المنتج' : '💾 حفظ التعديلات'}
+                            </button>
+                        </div>
+                    </form>
+                </div>
+            );
+        };
+
+        const AdminPanel = ({ products, onProductUpdate, onProductDelete, onExportExcel, onSetSaved, onExportJSON, onImportJSON }) => {
+            const [isFormVisible, setIsFormVisible] = useState(false);
+            const [productToEdit, setProductToEdit] = useState(null);
+            const [searchTerm, setSearchTerm] = useState('');
+            const [sortConfig, setSortConfig] = useState({ key: 'date', direction: 'descending' });
+            
+            const fileInputRef = useRef(null);
+
+            const startEdit = (product) => {
+                setProductToEdit(product);
+                setIsFormVisible(true);
+            };
+
+            const startAdd = () => {
+                setProductToEdit(null);
+                setIsFormVisible(true);
+            };
+
+            const cancelForm = () => {
+                setIsFormVisible(false);
+                setProductToEdit(null);
+            };
+
+            // منطق الفرز
+            const sortedProducts = useMemo(() => {
+                let sortableItems = [...products];
+                if (sortConfig !== null) {
+                    sortableItems.sort((a, b) => {
+                        const aValue = a[sortConfig.key];
+                        const bValue = b[sortConfig.key];
+
+                        if (aValue < bValue) {
+                            return sortConfig.direction === 'ascending' ? -1 : 1;
+                        }
+                        if (aValue > bValue) {
+                            return sortConfig.direction === 'ascending' ? 1 : -1;
+                        }
+                        return 0;
+                    });
+                }
+                return sortableItems;
+            }, [products, sortConfig]);
+
+            // منطق الفلترة والبحث
+            const filteredAndSortedProducts = useMemo(() => {
+                return sortedProducts.filter(p => 
+                    p.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
+                    p.description.toLowerCase().includes(searchTerm.toLowerCase()) ||
+                    p.id.toString().includes(searchTerm.toLowerCase())
+                );
+            }, [sortedProducts, searchTerm]);
+
+
+            const requestSort = (key) => {
+                let direction = 'ascending';
+                if (sortConfig.key === key && sortConfig.direction === 'ascending') {
+                    direction = 'descending';
+                }
+                setSortConfig({ key, direction });
+            };
+
+            const getSortIndicator = (key) => {
+                if (sortConfig.key !== key) return '↕️';
+                return sortConfig.direction === 'ascending' ? '⬆️' : '⬇️';
+            };
+
+            const handleImportClick = () => {
+                if (fileInputRef.current) {
+                    fileInputRef.current.click();
+                }
+            };
+            
+            // Auto-Save - (بنية وهمية نظراً لقيود CDN)
+            const handleAutoSave = () => {
+                if ('showSaveFilePicker' in window) {
+                    alert('⚠️ ميزة الحفظ التلقائي عبر File System Access API جاهزة للتطبيق. يتطلب ذلك رمزًا إضافيًا لفتح واجهة المتصفح.');
+                } else {
+                    alert('⚠️ ميزة الحفظ التلقائي (Auto-Save) غير مدعومة في متصفحك. استخدم التصدير اليدوي (JSON).');
+                }
+            };
+
+
+            const columns = [
+                { key: 'id', label: 'الرقم', sortable: true },
+                { key: 'name', label: 'اسم المنتج', sortable: true },
+                { key: 'price', label: 'السعر', sortable: true },
+                { key: 'stock', label: 'الكمية', sortable: true },
+                { key: 'date', label: 'تاريخ الإضافة', sortable: true },
+                { key: 'actions', label: 'إجراءات', sortable: false },
+            ];
+
+            return (
+                <div className="space-y-6">
+                    <h2 className="text-3xl font-extrabold text-white/90 shadow-text pb-4 border-b border-white/30">إدارة منتجات العائلة ماركت</h2>
+                    
+                    {/* شريط الأدوات والبحث */}
+                    <div className="glass-panel p-4 bg-white/30 flex flex-wrap justify-between items-center gap-4 no-print">
+                        <input
+                            type="text"
+                            placeholder="فلترة/بحث..."
+                            value={searchTerm}
+                            onChange={(e) => setSearchTerm(e.target.value)}
+                            className="p-2 rounded glass-panel text-gray-800 border-none w-full md:w-1/3"
+                        />
+                        <div className="flex flex-wrap gap-3">
+                            <button onClick={startAdd} className="glass-btn p-2 px-4 rounded-lg bg-green-500/80 text-white font-semibold">
+                                ➕ إضافة منتج جديد
+                            </button>
+                            <button onClick={onExportExcel} className="glass-btn p-2 px-4 rounded-lg bg-blue-500/80 text-white font-semibold">
+                                📄 تصدير Excel
+                            </button>
+                            <button onClick={onExportJSON} className="glass-btn p-2 px-4 rounded-lg bg-yellow-500/80 text-white font-semibold">
+                                📦 نسخة احتياطية (JSON)
+                            </button>
+                            <button onClick={handleImportClick} className="glass-btn p-2 px-4 rounded-lg bg-yellow-500/80 text-white font-semibold">
+                                📤 استعادة (JSON)
+                            </button>
+                            <input 
+                                type="file" 
+                                ref={fileInputRef} 
+                                onChange={onImportJSON} 
+                                accept=".json" 
+                                className="hidden" 
+                            />
+                            <button onClick={handleAutoSave} className="glass-btn p-2 px-4 rounded-lg bg-purple-500/80 text-white font-semibold">
+                                ☁️ حفظ تلقائي
+                            </button>
+                            <button onClick={() => onSetSaved(true)} className="glass-btn p-2 px-4 rounded-lg bg-gray-500/80 text-white font-semibold">
+                                🔒 تم الحفظ
+                            </button>
+                        </div>
+                    </div>
+
+                    {/* نموذج الإضافة/التعديل */}
+                    {isFormVisible && (
+                        <ProductForm 
+                            product={productToEdit} 
+                            onSave={onProductUpdate} 
+                            onCancel={cancelForm} 
+                        />
+                    )}
+
+                    {/* جدول عرض المنتجات (CRUD Read) */}
+                    <div className="glass-panel p-4 overflow-x-auto bg-white/50 shadow-xl">
+                        <table className="min-w-full text-gray-900 border-separate border-spacing-y-2">
+                            <thead>
+                                <tr className="bg-white/70">
+                                    {columns.map(col => (
+                                        <th 
+                                            key={col.key} 
+                                            onClick={() => col.sortable !== false && requestSort(col.key)}
+                                            className={`p-3 font-semibold text-sm cursor-pointer hover:bg-white/90 rounded-t-lg 
+                                                        ${col.key === 'actions' ? 'text-center' : 'rtl-text-start'}`}
+                                        >
+                                            {col.label} {col.sortable !== false && getSortIndicator(col.key)}
+                                        </th>
+                                    ))}
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {filteredAndSortedProducts.length === 0 ? (
+                                    <tr>
+                                        <td colSpan={columns.length} className="text-center p-4 bg-white/60">
+                                            لا توجد منتجات لعرضها.
+                                        </td>
+                                    </tr>
+                                ) : (
+                                    filteredAndSortedProducts.map(product => (
+                                        <tr key={product.id} className="bg-white/60 hover:bg-white/80 transition-colors">
+                                            <td className="p-3 rtl-text-start font-mono text-xs">{product.id}</td>
+                                            <td className="p-3 rtl-text-start font-medium">{product.name}</td>
+                                            <td className="p-3 rtl-text-start font-semibold text-green-700">{product.price.toFixed(2)} ر.س</td>
+                                            <td className="p-3 rtl-text-start font-medium">{product.stock}</td>
+                                            <td className="p-3 rtl-text-start text-xs text-gray-600">{new Date(product.date).toLocaleDateString('ar-EG')}</td>
+                                            <td className="p-3 text-center space-x-2 space-x-reverse no-print">
+                                                <button onClick={() => startEdit(product)} className="text-blue-600 hover:text-blue-800 p-1">
+                                                    ✏️ تعديل
+                                                </button>
+                                                <button onClick={() => {
+                                                    // استخدام نافذة تأكيد بسيطة بدلاً من confirm()
+                                                    if (window.confirm(`هل أنت متأكد من حذف ${product.name}؟`)) {
+                                                        onProductDelete(product.id);
+                                                    }
+                                                }} className="text-red-600 hover:text-red-800 p-1">
+                                                    ❌ حذف
+                                                </button>
+                                            </td>
+                                        </tr>
+                                    ))
+                                )}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            );
+        };
+
+        // ====================================================================
+        // 📊 لوحة القيادة (Dashboard)
+        // ====================================================================
+
+        const Dashboard = ({ products }) => {
+            const chartRef = useRef(null);
+            const chartInstance = useRef(null);
+
+            // حساب الإحصائيات الأساسية
+            const stats = useMemo(() => {
+                const totalProducts = products.length;
+                const totalStock = products.reduce((sum, p) => sum + p.stock, 0);
+                const avgPrice = totalProducts > 0 ? (products.reduce((sum, p) => sum + p.price, 0) / totalProducts).toFixed(2) : 0;
+                const outOfStock = products.filter(p => p.stock === 0).length;
+                
+                return { totalProducts, totalStock, avgPrice, outOfStock };
+            }, [products]);
+
+            // بيانات للرسم البياني (أعلى 5 منتجات من حيث الكمية)
+            const chartData = useMemo(() => {
+                const topProducts = [...products].sort((a, b) => b.stock - a.stock).slice(0, 5);
+                return {
+                    labels: topProducts.map(p => p.name),
+                    data: topProducts.map(p => p.stock)
+                };
+            }, [products]);
+
+            // رسم البياني (Chart.js)
+            useEffect(() => {
+                if (chartInstance.current) {
+                    chartInstance.current.destroy(); // تدمير الرسم البياني القديم
+                }
+
+                if (chartRef.current && chartData.labels.length > 0) {
+                    chartInstance.current = new Chart(chartRef.current, {
+                        type: 'bar',
+                        data: {
+                            labels: chartData.labels,
+                            datasets: [{
+                                label: 'الكمية المتوفرة في المخزون',
+                                data: chartData.data,
+                                backgroundColor: [
+                                    'rgba(59, 130, 246, 0.6)', // blue
+                                    'rgba(16, 185, 129, 0.6)', // green
+                                    'rgba(245, 158, 11, 0.6)', // yellow
+                                    'rgba(239, 68, 68, 0.6)', // red
+                                    'rgba(168, 85, 247, 0.6)', // purple
+                                ],
+                                borderColor: [
+                                    'rgba(59, 130, 246, 1)',
+                                    'rgba(16, 185, 129, 1)',
+                                    'rgba(245, 158, 11, 1)',
+                                    'rgba(239, 68, 68, 1)',
+                                    'rgba(168, 85, 247, 1)',
+                                ],
+                                borderWidth: 1
+                            }]
+                        },
+                        options: {
+                             responsive: true,
+                             maintainAspectRatio: false,
+                             plugins: {
+                                legend: {
+                                    labels: {
+                                        color: '#333', // لون النصوص داخل الرسم البياني
+                                        font: { family: 'Tahoma' }
+                                    },
+                                    rtl: true, // دعم RTL للـ Legend
+                                },
+                                title: {
+                                    display: true,
+                                    text: 'أعلى 5 منتجات حسب الكمية في المخزون',
+                                    color: '#333',
+                                    font: { family: 'Tahoma', size: 16 }
+                                }
+                            },
+                            scales: {
+                                x: {
+                                    ticks: { color: '#333', font: { family: 'Tahoma' } },
+                                    grid: { color: 'rgba(0, 0, 0, 0.1)' },
+                                    rtl: true,
+                                },
+                                y: {
+                                    beginAtZero: true,
+                                    ticks: { color: '#333', font: { family: 'Tahoma' } },
+                                    grid: { color: 'rgba(0, 0, 0, 0.1)' }
+                                }
+                            }
+                        }
+                    });
+                }
+                
+                // التنظيف عند إلغاء تحميل المكون
+                return () => {
+                    if (chartInstance.current) {
+                        chartInstance.current.destroy();
+                    }
+                };
+            }, [chartData]);
+
+
+            const StatCard = ({ title, value, icon, color }) => (
+                <div className={`glass-panel p-5 bg-white/50 text-gray-900 shadow-lg border-t-4 ${color}`}>
+                    <div className="flex justify-between items-center">
+                        <div>
+                            <p className="text-sm font-medium text-gray-700">{title}</p>
+                            <p className="text-3xl font-bold mt-1">{value}</p>
+                        </div>
+                        <div className="3xl text-gray-600 opacity-70">{icon}</div>
+                    </div>
+                </div>
+            );
+
+            return (
+                <div className="space-y-6">
+                    <h2 className="text-3xl font-extrabold text-white/90 shadow-text pb-4 border-b border-white/30">لوحة القيادة الإحصائية</h2>
+                    
+                    {/* بطاقات الإحصائيات */}
+                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
+                        <StatCard title="إجمالي المنتجات" value={stats.totalProducts} icon="📦" color="border-blue-500" />
+                        <StatCard title="إجمالي الكمية" value={stats.totalStock} icon="📊" color="border-green-500" />
+                        <StatCard title="متوسط السعر" value={`${stats.avgPrice} ر.س`} icon="💰" color="border-yellow-500" />
+                        <StatCard title="منتج نفذ مخزونه" value={stats.outOfStock} icon="🚨" color="border-red-500" />
+                    </div>
+
+                    {/* الرسوم البيانية */}
+                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                        <div className="glass-panel p-6 bg-white/50 text-gray-900 shadow-xl h-96">
+                            {chartData.labels.length > 0 ? (
+                                <canvas ref={chartRef}></canvas>
+                            ) : (
+                                <div className="text-center p-8 text-gray-700">لا توجد بيانات كافية لرسم المخطط. أضف بعض المنتجات.</div>
+                            )}
+                        </div>
+
+                        {/* جدول بأحدث المنتجات المضافة */}
+                        <div className="glass-panel p-6 bg-white/50 text-gray-900 shadow-xl overflow-x-auto">
+                            <h3 className="text-xl font-bold mb-4 border-b pb-2 border-white/50">أحدث المنتجات المضافة</h3>
+                            <table className="min-w-full text-gray-900">
+                                <thead>
+                                    <tr className="bg-white/70">
+                                        <th className="p-2 font-semibold text-sm rtl-text-start">الاسم</th>
+                                        <th className="p-2 font-semibold text-sm rtl-text-start">السعر</th>
+                                        <th className="p-2 font-semibold text-sm rtl-text-start">التاريخ</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {[...products].sort((a, b) => new Date(b.date) - new Date(a.date)).slice(0, 5).map(p => (
+                                        <tr key={p.id} className="bg-white/60 hover:bg-white/80 transition-colors">
+                                            <td className="p-2 rtl-text-start">{p.name}</td>
+                                            <td className="p-2 rtl-text-start text-green-700">{p.price.toFixed(2)} ر.س</td>
+                                            <td className="p-2 rtl-text-start text-xs">{new Date(p.date).toLocaleDateString('ar-EG')}</td>
+                                        </tr>
+                                    ))}
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+            );
+        };
+
+        // ====================================================================
+        // 🔧 واجهة الإعدادات (Settings Panel)
+        // ====================================================================
+
+        const SettingsPanel = ({ settings, updateSetting, onExportJSON, onImportJSON }) => {
+            const fileInputRef = useRef(null);
+            
+            const handleImportClick = () => {
+                if (fileInputRef.current) {
+                    fileInputRef.current.click();
+                }
+            };
+
+            const SettingInput = ({ label, settingKey, type = 'text', placeholder = '' }) => (
+                <div className="mb-4">
+                    <label className="block text-sm font-medium mb-1 text-gray-800">{label}</label>
+                    <input
+                        type={type}
+                        value={settings[settingKey]}
+                        onChange={(e) => updateSetting(settingKey, e.target.value)}
+                        placeholder={placeholder}
+                        className="w-full p-2 rounded glass-panel text-gray-800 border-none focus:ring-blue-500/50"
+                    />
+                </div>
+            );
+            
+            const UploadComponent = ({ label, keyName }) => {
+                const [file, setFile] = useState(null);
+                const [uploading, setUploading] = useState(false);
+                const [uploadError, setUploadError] = useState(null);
+
+                // دالة وهمية للتحميل إلى Cloudinary (تحتاج إلى تطبيق فعلي)
+                const handleUpload = async () => {
+                    if (!file) {
+                        setUploadError('الرجاء اختيار ملف للرفع.');
+                        return;
+                    }
+                    if (!settings.cloudName || !settings.uploadPreset) {
+                        setUploadError('الرجاء إدخال Cloud Name و Upload Preset أولاً في الإعدادات.');
+                        return;
+                    }
+
+                    setUploading(true);
+                    setUploadError(null);
+                    
+                    // محاكاة التحميل
+                    await new Promise(resolve => setTimeout(resolve, 1500)); 
+
+                    // حفظ رابط وهمي
+                    const mockUrl = `https://res.cloudinary.com/${settings.cloudName}/image/upload/v${Date.now()}/${file.name || 'mock_file'}`;
+                    updateSetting(keyName, mockUrl); 
+                    
+                    setFile(null);
+                    setUploading(false);
+                    alert(`تمت محاكاة رفع الملف إلى Cloudinary. تم حفظ الرابط في الإعداد: ${keyName}`);
+                };
+
+                return (
+                    <div className="glass-panel p-4 bg-white/50 border-dashed border-2 border-white/50 rounded-lg space-y-3">
+                        <label className="block text-sm font-medium text-gray-800">{label}</label>
+                        <input type="file" onChange={(e) => {
+                             setFile(e.target.files[0]);
+                             setUploadError(null);
+                        }} className="block w-full text-sm text-gray-900 file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-sm file:font-semibold file:glass-btn no-print" />
+                        
+                        <button onClick={handleUpload} disabled={uploading || !file || !settings.cloudName || !settings.uploadPreset} 
+                                className="w-full glass-btn p-2 rounded-lg bg-indigo-500/80 text-white font-semibold disabled:opacity-50 no-print">
+                            {uploading ? 'جاري الرفع...' : '🚀 رفع وحفظ الرابط'}
+                        </button>
+                        {uploadError && <p className="text-red-600 text-xs mt-2">{uploadError}</p>}
+                        {settings[keyName] && <p className="text-green-700 text-xs mt-2 overflow-hidden whitespace-nowrap text-ellipsis">الرابط الحالي: {settings[keyName]}</p>}
+                    </div>
+                );
+            };
+
+            return (
+                <div className="space-y-6">
+                    <h2 className="text-3xl font-extrabold text-white/90 shadow-text pb-4 border-b border-white/30">🔧 إعدادات الربط الخارجي والتخزين</h2>
+                    
+                    {/* الإعدادات المحلية (JSON Backup) */}
+                    <div className="glass-panel p-6 bg-white/50 text-gray-900 shadow-xl no-print">
+                        <h3 className="text-xl font-bold mb-4 border-b pb-2 border-white/50">النسخ الاحتياطي والاستعادة (محلي)</h3>
+                        <div className="flex flex-wrap gap-4 items-center">
+                             <button onClick={onExportJSON} className="glass-btn p-3 rounded-lg bg-yellow-500/80 text-white font-semibold">
+                                📦 تصدير نسخة JSON
+                            </button>
+                             <button onClick={handleImportClick} className="glass-btn p-3 rounded-lg bg-yellow-500/80 text-white font-semibold">
+                                📤 استعادة من JSON
+                            </button>
+                             <input 
+                                type="file" 
+                                ref={fileInputRef} 
+                                onChange={onImportJSON} 
+                                accept=".json" 
+                                className="hidden" 
+                            />
+                            <span className="text-sm text-gray-700">آخر نسخة احتياطية: {settings.lastBackup ? new Date(settings.lastBackup).toLocaleString('ar-EG') : 'لا يوجد'}</span>
+                        </div>
+                    </div>
+
+
+                    {/* ربط Cloudinary */}
+                    <div className="glass-panel p-6 bg-white/50 text-gray-900 shadow-xl">
+                        <h3 className="text-xl font-bold mb-4 border-b pb-2 border-white/50">🖼️ إعدادات Cloudinary (رفع الصور/الفيديوهات)</h3>
+                        <SettingInput label="Cloud Name" settingKey="cloudName" placeholder="my-cloud-name" />
+                        <SettingInput label="Upload Preset" settingKey="uploadPreset" placeholder="my_unsigned_preset" />
+                        
+                        <UploadComponent label="زر رفع واختبار Cloudinary" keyName="testUploadUrl" />
+                    </div>
+
+                    {/* ربط Supabase */}
+                    <div className="glass-panel p-6 bg-white/50 text-gray-900 shadow-xl">
+                        <h3 className="text-xl font-bold mb-4 border-b pb-2 border-white/50">💾 إعدادات Supabase (تخزين جدول "products")</h3>
+                        <p className="text-sm text-gray-700 mb-4">هذه الخانات لحفظ مفاتيحك للاستخدام المستقبلي في منطق الاتصال.</p>
+                        <SettingInput label="Supabase URL" settingKey="supabaseUrl" placeholder="https://xyz.supabase.co" type="url" />
+                        <SettingInput label="Supabase Key (Anon Public)" settingKey="supabaseKey" placeholder="eyJhbGciOiJIUzI1NiI..." type="password" />
+                        <p className="text-xs text-red-600 mt-2">ملاحظة: الربط الفعلي يحتاج إلى منطق API إضافي غير متوفر عبر CDN.</p>
+                    </div>
+
+                    {/* ربط OpenRouter.ai */}
+                    <div className="glass-panel p-6 bg-white/50 text-gray-900 shadow-xl">
+                        <h3 className="text-xl font-bold mb-4 border-b pb-2 border-white/50">🧠 إعدادات الذكاء التحليلي (OpenRouter.ai)</h3>
+                        <SettingInput label="API Key" settingKey="openRouterKey" placeholder="sk-or-v1-..." type="password" />
+                        
+                        <div className="mb-4">
+                            <label className="block text-sm font-medium mb-1 text-gray-800">اختيار الموديل التحليلي</label>
+                            <select
+                                value={settings.openRouterModel || 'mistralai/mistral-7b-instruct:free'}
+                                onChange={(e) => updateSetting('openRouterModel', e.target.value)}
+                                className="w-full p-2 rounded glass-panel text-gray-800 border-none focus:ring-blue-500/50"
+                            >
+                                <option value="mistralai/mistral-7b-instruct:free">Mistral 7B (تحليل مجاني)</option>
+                                <option value="openai/gpt-4o">OpenAI GPT-4o</option>
+                                <option value="google/gemini-2.5-pro">Google Gemini 2.5 Pro</option>
+                                <option value="none">بدون تحليل</option>
+                            </select>
+                        </div>
+                        <p className="text-xs text-red-600 mt-2">ملاحظة: الربط التحليلي الفعلي يُترك للمستخدم، تم توفير خانات المفاتيح فقط.</p>
+                    </div>
+                </div>
+            );
+        };
+        
+        // ====================================================================
+        // 🚀 نقطة تشغيل التطبيق (Render)
+        // ====================================================================
+
+        const container = document.getElementById('root');
+        const root = createRoot(container);
+        root.render(React.createElement(App));
+    </script>
+</body>
+</html>
